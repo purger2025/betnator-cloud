@@ -1,0 +1,92 @@
+import requests
+import time
+import random
+import os
+from datetime import datetime
+
+# --- CONFIGURATION ---
+# Reads the secrets you just added to Railway
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
+CHAT_ID = os.environ.get("CHAT_ID")
+
+# Your Keys
+API_KEYS = [
+    "57c21d5718b462e1dd3245e3c8222950",
+    "d46cd4059be0f465848e66db0e414573",
+    "d8269c0e0436f930319a89e6bb1dd708",
+    "0b34feb8cb86978ae8c0195ec0b8ee74",
+    "b65ef4573a5bcebd9ed9e441bc596ea2"
+]
+CURRENT_KEY_INDEX = 0
+
+SOCCER_LEAGUES = ["soccer_epl", "soccer_spain_la_liga", "soccer_germany_bundesliga", "soccer_italy_serie_a", "soccer_uefa_champs_league"]
+
+def get_active_key():
+    global CURRENT_KEY_INDEX
+    return API_KEYS[CURRENT_KEY_INDEX]
+
+def rotate_key():
+    global CURRENT_KEY_INDEX
+    CURRENT_KEY_INDEX = (CURRENT_KEY_INDEX + 1) % len(API_KEYS)
+    print(f"Rotating to Key #{CURRENT_KEY_INDEX + 1}")
+
+def send_telegram(message):
+    if not TELEGRAM_TOKEN or not CHAT_ID:
+        print("❌ Telegram Vars Missing in Railway!")
+        return
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+    try:
+        requests.post(url, json={"chat_id": CHAT_ID, "text": message, "parse_mode": "Markdown"})
+        print("✅ Message sent to Telegram.")
+    except Exception as e:
+        print(f"❌ Failed to send: {e}")
+
+def fetch_odds(sport_key):
+    retries = len(API_KEYS)
+    while retries > 0:
+        key = get_active_key()
+        url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds/?regions=eu&markets=h2h&apiKey={key}"
+        try:
+            response = requests.get(url, timeout=10)
+            if response.status_code == 200:
+                return response.json()
+            elif response.status_code in [401, 429]:
+                rotate_key()
+                retries -= 1
+            else:
+                return []
+        except:
+            return []
+    return []
+
+def run_cycle():
+    print("--- Starting Scan ---")
+    matches = []
+    for league in SOCCER_LEAGUES:
+        data = fetch_odds(league)
+        if not data: continue
+        for event in data:
+            if not event['bookmakers']: continue
+            outcomes = event['bookmakers'][0]['markets'][0]['outcomes']
+            home = next((x for x in outcomes if x['name'] == event['home_team']), None)
+            
+            # Filter for "Safe" Home Wins (1.30 - 1.60)
+            if home and 1.30 <= home['price'] <= 1.60:
+                matches.append(f"⚽ *{event['home_team']}* vs {event['away_team']}\n💎 Odds: {home['price']}")
+
+    if len(matches) >= 3:
+        # Pick 3 random games
+        selection = random.sample(matches, 3)
+        msg = "🚀 *BETNATOR DAILY TREBLE*\n\n" + "\n\n".join(selection) + "\n\n🔥 *Stake Responsibly*"
+        send_telegram(msg)
+    else:
+        print("Not enough matches for a Treble today.")
+
+if __name__ == "__main__":
+    # Run immediately on startup
+    run_cycle()
+    
+    # Then loop every 12 hours (43200 seconds)
+    while True:
+        time.sleep(43200) 
+        run_cycle()
